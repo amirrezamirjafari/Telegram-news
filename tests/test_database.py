@@ -28,6 +28,56 @@ class DatabaseTest(unittest.TestCase):
         self.assertFalse(second)
         self.assertEqual(len(database.latest_posts("forexnews")), 1)
 
+    def test_near_duplicate_detection_preserves_number_differences(self):
+        examples = (
+            (
+                "EUR/USD climbs to 1.0850 as traders react to the latest market news",
+                "EUR/USD climbs to 1.0950 as traders react to the latest market news",
+            ),
+            (
+                "The Fed raises rates by 25 bp as inflation data surprises markets",
+                "The Fed raises rates by 50 bp as inflation data surprises markets",
+            ),
+        )
+        for index, (first, second) in enumerate(examples, 1):
+            with self.subTest(first=first):
+                first_hash = database.normalize_for_comparison(first)
+                normalized_first = database.normalize_for_comparison(first)
+                normalized_second = database.normalize_for_comparison(second)
+                database.save_post(
+                    "markets", index, first, "2026-01-01T00:00:00+00:00", ""
+                )
+                database.mark_post_relevant("markets", index, True, first_hash)
+                duplicate = database.find_duplicate(
+                    normalized_second,
+                    normalized_second,
+                    "wire",
+                    index,
+                )
+                self.assertIsNone(duplicate)
+
+    def test_near_duplicate_detection_allows_wording_changes_with_same_numbers(self):
+        first = (
+            "The Federal Reserve raises rates by 25 bp after inflation "
+            "surprises analysts and rattles financial markets today."
+        )
+        second = (
+            "Federal Reserve raises rates by 25 bp after inflation surprises "
+            "analysts and rattles financial markets today."
+        )
+        database.save_post("markets", 50, first, "2026-01-01T00:00:00+00:00", "")
+        database.mark_post_relevant(
+            "markets", 50, True, database.normalize_for_comparison(first)
+        )
+        duplicate = database.find_duplicate(
+            database.normalize_for_comparison(second),
+            database.normalize_for_comparison(second),
+            "wire",
+            51,
+        )
+        self.assertIsNotNone(duplicate)
+        self.assertEqual(duplicate[3], "near")
+
     def test_subscriber_subscription(self):
         database.add_subscriber(123)
         self.assertIn(123, database.active_subscribers())

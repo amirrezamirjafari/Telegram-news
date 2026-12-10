@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -311,6 +312,10 @@ def find_duplicate(normalized_text, normalized_hash, exclude_channel,
             continue
         if candidate_hash == normalized_hash:
             similarity = 1.0
+        elif re.findall(r"\d+", normalized_text) != re.findall(
+            r"\d+", candidate_text
+        ):
+            continue
         elif min(len(normalized_text), len(candidate_text)) < 50:
             continue
         else:
