@@ -351,6 +351,28 @@ class NewsProcessingTest(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, (2, "complete", None))
 
+    def test_long_retry_delay_is_scheduled_without_blocking_or_delivery(self):
+        bot = FakeBot()
+        error = ModelAPIError(
+            "Model API returned HTTP 429",
+            retryable=True,
+            retry_after_seconds=600,
+        )
+        with patch("processor.analyze_news", side_effect=error):
+            result = asyncio.run(
+                process_post(
+                    "markets", 35, "Central bank cuts interest rates.",
+                    recent_date(), "", bot, notify=True,
+                )
+            )
+
+        self.assertEqual(result, "retry_scheduled")
+        self.assertEqual(bot.messages, [])
+        row = database.post_processing_status("markets", 35)
+        self.assertEqual(row[1], "failed")
+        self.assertIsNotNone(row[4])
+        self.assertGreater(row[4], database.utc_now())
+
     def test_scheduled_retry_does_not_resend_raw_post(self):
         bot = FakeBot()
         text = "Central bank cuts interest rates."

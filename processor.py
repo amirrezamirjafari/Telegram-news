@@ -21,6 +21,7 @@ _SENTIMENT_LABELS = {
     "mixed": "ترکیبی",
 }
 MAX_ANALYSIS_ATTEMPTS = 5
+MAX_INLINE_RETRY_DELAY_SECONDS = 30
 _BASE_RETRY_DELAY_SECONDS = 2
 _MAX_RETRY_DELAY_SECONDS = 3600
 _MIN_MODEL_REQUEST_INTERVAL_SECONDS = 1
@@ -200,6 +201,8 @@ async def process_post(
                     MAX_ANALYSIS_ATTEMPTS,
                     delay,
                 )
+                if delay > MAX_INLINE_RETRY_DELAY_SECONDS:
+                    return "retry_scheduled"
                 await asyncio.sleep(delay)
                 continue
             logger.warning(
