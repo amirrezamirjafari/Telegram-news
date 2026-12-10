@@ -43,11 +43,15 @@ Qwen analysis.
    pip install -r requirements.txt
    ```
 
-6. Log in once to create the local Telethon session:
+6. Generate a Telethon StringSession:
 
    ```bash
    python login.py
    ```
+
+   Copy the printed `TELEGRAM_SESSION=...` value into `.env` or Railway's
+   environment variables. Keep it secret; `login.py` does not create a
+   `.session` file.
 
 7. Run the bot and collector in separate terminals:
 
