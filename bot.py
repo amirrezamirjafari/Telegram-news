@@ -42,10 +42,10 @@ logger = logging.getLogger("bot")
 
 
 def is_authorized(update):
-    chat_id = update.effective_chat.id
-    if config.OWNER_ID and chat_id != config.OWNER_ID:
+    if not config.OWNER_ID:
         return False
-    return True
+    chat_id = update.effective_chat.id
+    return chat_id == config.OWNER_ID
 
 
 async def reject(update):
@@ -247,6 +247,8 @@ async def post_init(application):
 def main():
     if not config.BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN is required")
+    if not config.OWNER_ID:
+        raise RuntimeError("OWNER_ID is required")
     init_db()
     seed_channels(config.CHANNELS)
     application = (
