@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import datetime, timedelta, timezone
 
 from telethon import TelegramClient, client, events
 from telethon.tl.types import Channel
@@ -26,13 +27,21 @@ def channel_link(channel, message_id):
     return f"https://t.me/{channel}"
 
 
-_SEEN_CHANNELS = set()
+def _within_catchup_window(date):
+    try:
+        message_date = datetime.fromisoformat(date)
+    except (TypeError, ValueError):
+        return False
+    if message_date.tzinfo is None:
+        message_date = message_date.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    return now - timedelta(minutes=config.CATCHUP_MINUTES) <= message_date <= now
 
 
 async def collect_once(client, bot, push):
+    has_any_posts = database.has_posts()
     for username in database.list_channels():
-        channel_push = push and username in _SEEN_CHANNELS
-        _SEEN_CHANNELS.add(username)
+        channel_is_new = not database.channel_has_posts(username)
         try:
             entity = await client.get_entity(username)
             if not isinstance(entity, Channel):
@@ -44,6 +53,14 @@ async def collect_once(client, bot, push):
                 text = message.raw_text or ""
                 date = message.date.isoformat() if message.date else ""
                 link = channel_link(username, message.id)
+                is_new = not database.post_exists(username, message.id)
+                catchup = (
+                    not push
+                    and is_new
+                    and has_any_posts
+                    and not channel_is_new
+                    and _within_catchup_window(date)
+                )
                 await process_post(
                     username,
                     message.id,
@@ -51,8 +68,12 @@ async def collect_once(client, bot, push):
                     date,
                     link,
                     bot,
-                    notify=channel_push and config.PUSH_TO_SUBSCRIBERS,
-                    retry_failed=channel_push,
+                    notify=(
+                        config.PUSH_TO_SUBSCRIBERS
+                        and not channel_is_new
+                        and (push or catchup)
+                    ),
+                    retry_failed=push,
                 )
         except Exception as exc:
             logger.exception("Failed to collect @%s: %s", username, exc)
@@ -94,10 +115,10 @@ async def main():
 
     await client.connect()
     if not await client.is_user_authorized():
-     raise RuntimeError(
+        raise RuntimeError(
         "TELEGRAM_SESSION is missing or invalid. "
-        "Generate it locally with make_session.py and set it in Railway variables."
-    )
+        "Generate it locally with python login.py and set it in Railway variables."
+        )
 
     @client.on(events.NewMessage)
     async def on_new_message(event):

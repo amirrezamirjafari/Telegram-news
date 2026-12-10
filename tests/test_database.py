@@ -84,6 +84,13 @@ class DatabaseTest(unittest.TestCase):
         database.remove_subscriber(123)
         self.assertNotIn(123, database.active_subscribers())
 
+    def test_channel_has_posts_and_global_posts(self):
+        self.assertFalse(database.has_posts())
+        self.assertFalse(database.channel_has_posts("markets"))
+        database.save_post("Markets", 8, "headline", "2026-01-01", "")
+        self.assertTrue(database.has_posts())
+        self.assertTrue(database.channel_has_posts("markets"))
+
     def test_analysis_retries_are_scheduled_and_capped(self):
         database.save_post(
             "forexnews", 20, "Bank rates change",

@@ -2,10 +2,13 @@ import asyncio
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import database
+import collector
 import processor
 from model_api import ModelAPIError
 from news_filter import fingerprint, is_financially_relevant, normalize_news
@@ -198,8 +201,70 @@ class NewsProcessingTest(unittest.TestCase):
                 )
             )
         self.assertEqual(result, "processed")
-        self.assertEqual(bot.messages, [])
+        self.assertEqual(len(bot.messages), 2)
         self.assertEqual(database.latest_news(limit=1)[0][6], "complete")
+
+    def test_startup_catchup_delivers_recent_and_silently_archives_old_posts(self):
+        bot = FakeBot()
+        database.add_channel("markets")
+        database.save_post(
+            "markets", 98, "previous post", "2026-11-24T10:00:00+00:00", ""
+        )
+        now = datetime.now(timezone.utc)
+        recent_date = now - timedelta(minutes=10)
+        old_date = now - timedelta(hours=3)
+        fake_channel_type = type("FakeChannelType", (), {})
+
+        class FakeClient:
+            async def get_entity(self, username):
+                return fake_channel_type()
+
+            async def get_messages(self, entity, limit):
+                return [
+                    SimpleNamespace(
+                        id=99,
+                        raw_text="Central bank cuts interest rates.",
+                        date=recent_date,
+                    ),
+                    SimpleNamespace(
+                        id=100,
+                        raw_text="OPEC cuts crude oil production after a lengthy emergency meeting.",
+                        date=old_date,
+                    ),
+                ]
+
+        with patch.object(collector, "Channel", fake_channel_type), patch(
+            "processor.analyze_news", return_value=model_result()
+        ):
+            asyncio.run(collector.collect_once(FakeClient(), bot, push=False))
+
+        self.assertEqual(len(bot.messages), 2)
+        self.assertIn("منبع", bot.messages[0])
+        self.assertTrue(database.post_exists("markets", 100))
+
+    def test_startup_catchup_stays_silent_for_brand_new_channel(self):
+        bot = FakeBot()
+        database.add_channel("fresh")
+        fake_channel_type = type("FakeChannelType", (), {})
+
+        class FakeClient:
+            async def get_entity(self, username):
+                return fake_channel_type()
+
+            async def get_messages(self, entity, limit):
+                return [
+                    SimpleNamespace(
+                        id=1,
+                        raw_text="Central bank cuts interest rates.",
+                        date=datetime.now(timezone.utc),
+                    )
+                ]
+
+        with patch.object(collector, "Channel", fake_channel_type), patch(
+            "processor.analyze_news", return_value=model_result()
+        ):
+            asyncio.run(collector.collect_once(FakeClient(), bot, push=False))
+        self.assertEqual(bot.messages, [])
 
     def test_persian_news_is_sent_without_analysis(self):
         bot = FakeBot()

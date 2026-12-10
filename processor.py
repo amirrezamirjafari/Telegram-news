@@ -132,9 +132,7 @@ async def process_post(
             return "existing"
         status = current[1]
         raw_sent = bool(current[5])
-        if status == "pending":
-            notify = False
-        elif status == "failed":
+        if status == "failed":
             if (
                 not retry_failed
                 or current[3] >= MAX_ANALYSIS_ATTEMPTS
@@ -142,7 +140,7 @@ async def process_post(
                 or current[4] > database.utc_now()
             ):
                 return "existing"
-        else:
+        elif status != "pending":
             return "existing"
 
     relevant = is_financially_relevant(text)

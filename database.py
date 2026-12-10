@@ -129,6 +129,27 @@ def save_post(channel, message_id, text, date, link):
         return cursor.rowcount > 0
 
 
+def has_posts():
+    with connect() as connection:
+        return connection.execute("SELECT EXISTS(SELECT 1 FROM posts)").fetchone()[0] == 1
+
+
+def channel_has_posts(channel):
+    with connect() as connection:
+        return connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM posts WHERE lower(channel)=lower(?))",
+            (channel,),
+        ).fetchone()[0] == 1
+
+
+def post_exists(channel, message_id):
+    with connect() as connection:
+        return connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM posts WHERE channel=? AND message_id=?)",
+            (channel, message_id),
+        ).fetchone()[0] == 1
+
+
 def mark_post_relevant(channel, message_id, relevant, normalized_hash=None):
     with connect() as connection:
         connection.execute(
