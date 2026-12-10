@@ -64,6 +64,27 @@ class NewsProcessingTest(unittest.TestCase):
         self.assertTrue(is_financially_relevant("بانک مرکزی نرخ بهره را تغییر داد"))
         self.assertFalse(is_financially_relevant("A new film opens this weekend"))
 
+    def test_financial_filter_covers_markets_and_avoids_substring_false_positives(self):
+        relevant = (
+            "Dollar jumps as traders eye rate decision",
+            "Oil prices surge after OPEC cut",
+            "Nasdaq falls 2% as tech sells off",
+            "Ethereum ETF approved",
+            "قیمت دلار امروز بالا رفت",
+            "نرخ ارز و طلا",
+        )
+        irrelevant = (
+            "Please share this post with friends",
+            "ارزش این دوره را از دست ندهید",
+            "امروز هوا خیلی خوب است و ارزان خریدم",
+        )
+        for text in relevant:
+            with self.subTest(text=text):
+                self.assertTrue(is_financially_relevant(text))
+        for text in irrelevant:
+            with self.subTest(text=text):
+                self.assertFalse(is_financially_relevant(text))
+
     def test_normalization_and_fingerprint_ignore_formatting(self):
         first = "Fed raises rates! https://example.com/news"
         second = "FED raises rates"
@@ -151,7 +172,7 @@ class NewsProcessingTest(unittest.TestCase):
         ):
             asyncio.run(
                 process_post(
-                    "markets", 20, "Bank shares rise as rates fall.",
+                    "markets", 20, "Central bank stocks rise as rates fall.",
                     "2026-11-24T12:02:00+00:00", "", bot, notify=False,
                 )
             )
@@ -294,7 +315,7 @@ class NewsProcessingTest(unittest.TestCase):
         ):
             result = asyncio.run(
                 process_post(
-                    "markets", 12, "Bank shares rise as rates fall.",
+                    "markets", 12, "Central bank stocks rise as rates fall.",
                     "2026-11-24T12:00:00+00:00", "", bot, notify=True,
                 )
             )
