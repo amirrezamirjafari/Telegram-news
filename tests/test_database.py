@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import database
 
@@ -78,6 +79,28 @@ class DatabaseTest(unittest.TestCase):
         )
         self.assertIsNotNone(duplicate)
         self.assertEqual(duplicate[3], "near")
+
+    def test_quick_similarity_bounds_skip_full_ratio_calculation(self):
+        text = (
+            "The original financial report describes a central bank decision "
+            "that moved markets during the afternoon trading session."
+        )
+        database.save_post("markets", 80, text, "2026-01-01T00:00:00+00:00", "")
+        database.mark_post_relevant("markets", 80, True, "different-hash")
+        matcher = Mock()
+        matcher.real_quick_ratio.return_value = 0.5
+        matcher.quick_ratio.return_value = 0.5
+        with patch("difflib.SequenceMatcher", return_value=matcher):
+            duplicate = database.find_duplicate(
+                "Another unrelated report about changing conditions and "
+                "different developments in a separate market sector today.",
+                "candidate-hash",
+                "wire",
+                81,
+            )
+        self.assertIsNone(duplicate)
+        matcher.ratio.assert_not_called()
+        self.assertEqual(database.DUPLICATE_CANDIDATE_LIMIT, 300)
 
     def test_subscriber_subscription(self):
         database.add_subscriber(123)

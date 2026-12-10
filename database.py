@@ -9,6 +9,7 @@ import config
 
 
 DB_PATH = Path(os.getenv("DB_PATH", Path(__file__).with_name("news.db")))
+DUPLICATE_CANDIDATE_LIMIT = 300
 
 
 @contextmanager
@@ -323,9 +324,14 @@ def find_duplicate(normalized_text, normalized_hash, exclude_channel,
               AND text!=''
               AND NOT (channel=? AND message_id=?)
               AND seen_at>=?
-            ORDER BY seen_at DESC LIMIT 1000
+            ORDER BY seen_at DESC LIMIT ?
             """,
-            (exclude_channel, exclude_message_id, cutoff),
+            (
+                exclude_channel,
+                exclude_message_id,
+                cutoff,
+                DUPLICATE_CANDIDATE_LIMIT,
+            ),
         ).fetchall()
 
     best = None
@@ -342,9 +348,13 @@ def find_duplicate(normalized_text, normalized_hash, exclude_channel,
         elif min(len(normalized_text), len(candidate_text)) < 50:
             continue
         else:
-            similarity = SequenceMatcher(
-                None, normalized_text, candidate_text
-            ).ratio()
+            matcher = SequenceMatcher(None, normalized_text, candidate_text)
+            if (
+                matcher.real_quick_ratio() < threshold
+                or matcher.quick_ratio() < threshold
+            ):
+                continue
+            similarity = matcher.ratio()
         if similarity >= threshold and (best is None or similarity > best[2]):
             best = (channel, message_id, similarity, "near")
     return best

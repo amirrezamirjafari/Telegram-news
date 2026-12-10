@@ -153,7 +153,8 @@ async def process_post(
         logger.info("Filtered non-financial post @%s/%s", channel, message_id)
         return "filtered"
 
-    duplicate = database.find_duplicate(
+    duplicate = await asyncio.to_thread(
+        database.find_duplicate,
         normalized,
         fingerprint(text),
         channel,
