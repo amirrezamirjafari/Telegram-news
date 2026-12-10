@@ -260,6 +260,7 @@ def main():
         raise RuntimeError("BOT_TOKEN is required")
     if not config.OWNER_ID:
         raise RuntimeError("OWNER_ID is required")
+    config.log_database_path(logger, database.DB_PATH)
     init_db()
     seed_channels(config.CHANNELS)
     application = (

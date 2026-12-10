@@ -103,6 +103,7 @@ async def main():
     if not config.CHANNELS:
         raise RuntimeError("CHANNELS must contain at least one channel")
 
+    config.log_database_path(logger, database.DB_PATH)
     init_db()
     database.seed_channels(config.CHANNELS)
     database.recover_interrupted_analyses(MAX_ANALYSIS_ATTEMPTS)

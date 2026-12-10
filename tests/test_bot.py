@@ -1,4 +1,6 @@
 import unittest
+import logging
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -39,6 +41,16 @@ class BotAuthorizationTest(unittest.TestCase):
             [call.args[0] for call in sleep.await_args_list],
             [2, 0.4],
         )
+
+    def test_database_path_warning_for_railway_without_mount(self):
+        test_logger = logging.getLogger("database-path-test")
+        with patch.object(bot.config, "RAILWAY_ENVIRONMENT", "production"), patch.object(
+            bot.config, "RAILWAY_PROJECT_ID", ""
+        ), patch.object(bot.config, "DB_PATH_SETTING", ""):
+            with self.assertLogs(test_logger, level="INFO") as logs:
+                bot.config.log_database_path(test_logger, Path("news.db"))
+        self.assertIn("Database path:", logs.output[0])
+        self.assertIn("data will be lost on redeploy", logs.output[1])
 
 
 if __name__ == "__main__":
