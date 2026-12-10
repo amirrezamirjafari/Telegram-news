@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import database
@@ -90,6 +91,32 @@ class DatabaseTest(unittest.TestCase):
         database.save_post("Markets", 8, "headline", "2026-01-01", "")
         self.assertTrue(database.has_posts())
         self.assertTrue(database.channel_has_posts("markets"))
+
+    def test_latest_news_excludes_posts_outside_configured_window(self):
+        now = datetime.now(timezone.utc)
+        old_date = (now - timedelta(hours=72)).isoformat(timespec="seconds")
+        recent_date = (now - timedelta(hours=12)).isoformat(timespec="seconds")
+        old_analysis = {
+            "impact_score": 99,
+            "impact_level": "high",
+            "sentiment": "bullish",
+            "affected_assets": [],
+            "fundamental_analysis": "",
+            "sentiment_analysis": "",
+            "chart_impact": "",
+            "confidence": 80,
+            "rationale": "",
+        }
+        recent_analysis = {**old_analysis, "impact_score": 20}
+        database.save_post("markets", 70, "old headline", old_date, "")
+        database.mark_post_relevant("markets", 70, True)
+        database.save_analysis("markets", 70, old_analysis)
+        database.save_post("markets", 71, "recent headline", recent_date, "")
+        database.mark_post_relevant("markets", 71, True)
+        database.save_analysis("markets", 71, recent_analysis)
+
+        news = database.latest_news(limit=10)
+        self.assertEqual([post[1] for post in news], [71])
 
     def test_analysis_retries_are_scheduled_and_capped(self):
         database.save_post(

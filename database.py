@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import config
+
 
 DB_PATH = Path(os.getenv("DB_PATH", Path(__file__).with_name("news.db")))
 
@@ -441,13 +443,18 @@ def latest_posts(channel=None, limit=10):
 
 
 def latest_news(channel=None, limit=10):
+    cutoff = (
+        datetime.now(timezone.utc)
+        - timedelta(hours=config.LATEST_WINDOW_HOURS)
+    ).isoformat(timespec="seconds")
     query = (
         "SELECT channel, message_id, text, date, link, analysis_json, "
         "analysis_status, analysis_error FROM posts "
         "WHERE relevant=1 AND duplicate_of_channel IS NULL "
         "AND analysis_status NOT IN ('advertisement', 'low_impact') "
+        "AND date>=? "
     )
-    params = []
+    params = [cutoff]
     if channel:
         query += "AND lower(channel)=lower(?) "
         params.append(channel)

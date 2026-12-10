@@ -1,3 +1,4 @@
+import asyncio
 import html
 import logging
 
@@ -18,6 +19,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.error import RetryAfter
 
 import config
 from database import (
@@ -54,6 +56,15 @@ async def reject(update):
     )
 
 
+async def _reply_with_retry(message, text, **kwargs):
+    try:
+        await message.reply_text(text, **kwargs)
+    except RetryAfter as exc:
+        await asyncio.sleep(exc.retry_after)
+        await message.reply_text(text, **kwargs)
+    await asyncio.sleep(0.4)
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_authorized(update):
         await reject(update)
@@ -61,7 +72,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     add_subscriber(update.effective_chat.id)
     await update.effective_message.reply_text(
         "ربات خبر کانال‌ها آماده است.\n"
-        "• /latest - ۱۰ خبر مالی اخیر، مرتب‌شده بر اساس اثر احتمالی\n"
+        f"• /latest - ۱۰ خبر مالی در {config.LATEST_WINDOW_HOURS} ساعت اخیر، مرتب‌شده بر اساس اثر احتمالی\n"
         "• /latest @channel - آخرین پیام یک کانال\n"
         "• /channels - فهرست کانال‌ها\n"
         "• /addchannel - افزودن کانال جدید\n"
@@ -127,20 +138,20 @@ async def latest(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"{html.escape(body)}\n\n"
             f"<a href=\"{html.escape(link or '')}\">مشاهده در کانال</a>"
         )
-        await update.effective_message.reply_text(
+        await _reply_with_retry(update.effective_message,
             message,
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
         )
         analysis = analysis_for_latest(analysis_json)
         if analysis:
-            await update.effective_message.reply_text(
+            await _reply_with_retry(update.effective_message,
                 format_analysis(post_channel, message_id, analysis),
                 parse_mode=ParseMode.HTML,
                 disable_web_page_preview=True,
             )
         elif analysis_status == "failed":
-            await update.effective_message.reply_text(
+            await _reply_with_retry(update.effective_message,
                 "⚠️ تحلیل این خبر در دسترس نیست: "
                 f"{html.escape(analysis_error or 'خطای نامشخص')}",
                 parse_mode=ParseMode.HTML,
@@ -151,7 +162,7 @@ _USERNAME_RE = re.compile(r"^[a-z][a-z0-9_]{3,31}$")
 
 MENU_COMMANDS = [
     BotCommand("start", "شروع و فعال‌سازی ارسال خودکار"),
-    BotCommand("latest", "۱۰ خبر مالی مهم اخیر"),
+    BotCommand("latest", f"۱۰ خبر مالی مهم در {config.LATEST_WINDOW_HOURS} ساعت اخیر"),
     BotCommand("channels", "فهرست کانال‌های منبع"),
     BotCommand("addchannel", "افزودن کانال منبع"),
     BotCommand("removechannel", "حذف کانال منبع"),

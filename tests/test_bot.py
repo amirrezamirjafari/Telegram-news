@@ -1,8 +1,9 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import bot
+from telegram.error import RetryAfter
 
 
 class BotAuthorizationTest(unittest.TestCase):
@@ -24,6 +25,20 @@ class BotAuthorizationTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "^OWNER_ID is required$"):
                 bot.main()
+
+    def test_latest_reply_waits_and_retries_once_after_rate_limit(self):
+        message = SimpleNamespace(
+            reply_text=AsyncMock(side_effect=[RetryAfter(2), None])
+        )
+        with patch("bot.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            import asyncio
+
+            asyncio.run(bot._reply_with_retry(message, "latest"))
+        self.assertEqual(message.reply_text.await_count, 2)
+        self.assertEqual(
+            [call.args[0] for call in sleep.await_args_list],
+            [2, 0.4],
+        )
 
 
 if __name__ == "__main__":

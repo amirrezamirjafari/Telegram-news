@@ -28,6 +28,10 @@ ANALYSIS = {
 }
 
 
+def recent_date(minutes=0):
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+
+
 def model_result(analysis=ANALYSIS, is_advertisement=False, is_persian=False):
     return {
         "is_advertisement": is_advertisement,
@@ -101,7 +105,7 @@ class NewsProcessingTest(unittest.TestCase):
                 process_post(
                     "markets", 10,
                     "The Federal Reserve signals a possible interest rate cut.",
-                    "2026-11-24T12:00:00+00:00",
+                    recent_date(),
                     "https://t.me/markets/10",
                     bot,
                     notify=True,
@@ -176,13 +180,13 @@ class NewsProcessingTest(unittest.TestCase):
             asyncio.run(
                 process_post(
                     "markets", 20, "Central bank stocks rise as rates fall.",
-                    "2026-11-24T12:02:00+00:00", "", bot, notify=False,
+                    recent_date(1), "", bot, notify=False,
                 )
             )
             asyncio.run(
                 process_post(
                     "markets", 21, "Central bank unexpectedly cuts rates.",
-                    "2026-11-24T12:01:00+00:00", "", bot, notify=False,
+                    recent_date(2), "", bot, notify=False,
                 )
             )
         self.assertEqual(database.latest_news(limit=2)[0][1], 21)
@@ -191,12 +195,12 @@ class NewsProcessingTest(unittest.TestCase):
         bot = FakeBot()
         text = "Central bank signals a possible interest rate increase."
         database.save_post(
-            "markets", 30, text, "2026-11-24T11:00:00+00:00", ""
+            "markets", 30, text, recent_date(), ""
         )
         with patch("processor.analyze_news", return_value=model_result()):
             result = asyncio.run(
                 process_post(
-                    "markets", 30, text, "2026-11-24T11:00:00+00:00",
+                    "markets", 30, text, recent_date(),
                     "", bot, notify=True,
                 )
             )
@@ -275,7 +279,7 @@ class NewsProcessingTest(unittest.TestCase):
             result = asyncio.run(
                 process_post(
                     "markets", 31, "بانک مرکزی نرخ بهره را تغییر داد",
-                    "2026-11-24T11:01:00+00:00", "https://t.me/markets/31",
+                    recent_date(), "https://t.me/markets/31",
                     bot, notify=True,
                 )
             )
@@ -381,7 +385,7 @@ class NewsProcessingTest(unittest.TestCase):
             result = asyncio.run(
                 process_post(
                     "markets", 12, "Central bank stocks rise as rates fall.",
-                    "2026-11-24T12:00:00+00:00", "", bot, notify=True,
+                    recent_date(), "", bot, notify=True,
                 )
             )
         self.assertEqual(result, "analysis_failed")
