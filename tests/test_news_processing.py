@@ -2,10 +2,13 @@ import asyncio
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import database
+import collector
 import processor
 from model_api import ModelAPIError
 from news_filter import fingerprint, is_financially_relevant, normalize_news
@@ -23,6 +26,10 @@ ANALYSIS = {
     "confidence": 72,
     "rationale": "نتیجه به داده‌های بعدی بستگی دارد",
 }
+
+
+def recent_date(minutes=0):
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
 
 
 def model_result(analysis=ANALYSIS, is_advertisement=False, is_persian=False):
@@ -64,6 +71,27 @@ class NewsProcessingTest(unittest.TestCase):
         self.assertTrue(is_financially_relevant("بانک مرکزی نرخ بهره را تغییر داد"))
         self.assertFalse(is_financially_relevant("A new film opens this weekend"))
 
+    def test_financial_filter_covers_markets_and_avoids_substring_false_positives(self):
+        relevant = (
+            "Dollar jumps as traders eye rate decision",
+            "Oil prices surge after OPEC cut",
+            "Nasdaq falls 2% as tech sells off",
+            "Ethereum ETF approved",
+            "قیمت دلار امروز بالا رفت",
+            "نرخ ارز و طلا",
+        )
+        irrelevant = (
+            "Please share this post with friends",
+            "ارزش این دوره را از دست ندهید",
+            "امروز هوا خیلی خوب است و ارزان خریدم",
+        )
+        for text in relevant:
+            with self.subTest(text=text):
+                self.assertTrue(is_financially_relevant(text))
+        for text in irrelevant:
+            with self.subTest(text=text):
+                self.assertFalse(is_financially_relevant(text))
+
     def test_normalization_and_fingerprint_ignore_formatting(self):
         first = "Fed raises rates! https://example.com/news"
         second = "FED raises rates"
@@ -77,7 +105,7 @@ class NewsProcessingTest(unittest.TestCase):
                 process_post(
                     "markets", 10,
                     "The Federal Reserve signals a possible interest rate cut.",
-                    "2026-11-24T12:00:00+00:00",
+                    recent_date(),
                     "https://t.me/markets/10",
                     bot,
                     notify=True,
@@ -151,14 +179,14 @@ class NewsProcessingTest(unittest.TestCase):
         ):
             asyncio.run(
                 process_post(
-                    "markets", 20, "Bank shares rise as rates fall.",
-                    "2026-11-24T12:02:00+00:00", "", bot, notify=False,
+                    "markets", 20, "Central bank stocks rise as rates fall.",
+                    recent_date(1), "", bot, notify=False,
                 )
             )
             asyncio.run(
                 process_post(
                     "markets", 21, "Central bank unexpectedly cuts rates.",
-                    "2026-11-24T12:01:00+00:00", "", bot, notify=False,
+                    recent_date(2), "", bot, notify=False,
                 )
             )
         self.assertEqual(database.latest_news(limit=2)[0][1], 21)
@@ -167,18 +195,80 @@ class NewsProcessingTest(unittest.TestCase):
         bot = FakeBot()
         text = "Central bank signals a possible interest rate increase."
         database.save_post(
-            "markets", 30, text, "2026-11-24T11:00:00+00:00", ""
+            "markets", 30, text, recent_date(), ""
         )
         with patch("processor.analyze_news", return_value=model_result()):
             result = asyncio.run(
                 process_post(
-                    "markets", 30, text, "2026-11-24T11:00:00+00:00",
+                    "markets", 30, text, recent_date(),
                     "", bot, notify=True,
                 )
             )
         self.assertEqual(result, "processed")
-        self.assertEqual(bot.messages, [])
+        self.assertEqual(len(bot.messages), 2)
         self.assertEqual(database.latest_news(limit=1)[0][6], "complete")
+
+    def test_startup_catchup_delivers_recent_and_silently_archives_old_posts(self):
+        bot = FakeBot()
+        database.add_channel("markets")
+        database.save_post(
+            "markets", 98, "previous post", "2026-11-24T10:00:00+00:00", ""
+        )
+        now = datetime.now(timezone.utc)
+        recent_date = now - timedelta(minutes=10)
+        old_date = now - timedelta(hours=3)
+        fake_channel_type = type("FakeChannelType", (), {})
+
+        class FakeClient:
+            async def get_entity(self, username):
+                return fake_channel_type()
+
+            async def get_messages(self, entity, limit):
+                return [
+                    SimpleNamespace(
+                        id=99,
+                        raw_text="Central bank cuts interest rates.",
+                        date=recent_date,
+                    ),
+                    SimpleNamespace(
+                        id=100,
+                        raw_text="OPEC cuts crude oil production after a lengthy emergency meeting.",
+                        date=old_date,
+                    ),
+                ]
+
+        with patch.object(collector, "Channel", fake_channel_type), patch(
+            "processor.analyze_news", return_value=model_result()
+        ):
+            asyncio.run(collector.collect_once(FakeClient(), bot, push=False))
+
+        self.assertEqual(len(bot.messages), 2)
+        self.assertIn("منبع", bot.messages[0])
+        self.assertTrue(database.post_exists("markets", 100))
+
+    def test_startup_catchup_stays_silent_for_brand_new_channel(self):
+        bot = FakeBot()
+        database.add_channel("fresh")
+        fake_channel_type = type("FakeChannelType", (), {})
+
+        class FakeClient:
+            async def get_entity(self, username):
+                return fake_channel_type()
+
+            async def get_messages(self, entity, limit):
+                return [
+                    SimpleNamespace(
+                        id=1,
+                        raw_text="Central bank cuts interest rates.",
+                        date=datetime.now(timezone.utc),
+                    )
+                ]
+
+        with patch.object(collector, "Channel", fake_channel_type), patch(
+            "processor.analyze_news", return_value=model_result()
+        ):
+            asyncio.run(collector.collect_once(FakeClient(), bot, push=False))
+        self.assertEqual(bot.messages, [])
 
     def test_persian_news_is_sent_without_analysis(self):
         bot = FakeBot()
@@ -189,7 +279,7 @@ class NewsProcessingTest(unittest.TestCase):
             result = asyncio.run(
                 process_post(
                     "markets", 31, "بانک مرکزی نرخ بهره را تغییر داد",
-                    "2026-11-24T11:01:00+00:00", "https://t.me/markets/31",
+                    recent_date(), "https://t.me/markets/31",
                     bot, notify=True,
                 )
             )
@@ -261,6 +351,46 @@ class NewsProcessingTest(unittest.TestCase):
             ).fetchone()
         self.assertEqual(row, (2, "complete", None))
 
+    def test_long_retry_delay_is_scheduled_without_blocking_or_delivery(self):
+        bot = FakeBot()
+        error = ModelAPIError(
+            "Model API returned HTTP 429",
+            retryable=True,
+            retry_after_seconds=600,
+        )
+        with patch("processor.analyze_news", side_effect=error):
+            result = asyncio.run(
+                process_post(
+                    "markets", 35, "Central bank cuts interest rates.",
+                    recent_date(), "", bot, notify=True,
+                )
+            )
+
+        self.assertEqual(result, "retry_scheduled")
+        self.assertEqual(bot.messages, [])
+        row = database.post_processing_status("markets", 35)
+        self.assertEqual(row[1], "failed")
+        self.assertIsNotNone(row[4])
+        self.assertGreater(row[4], database.utc_now())
+
+    def test_cross_check_recomputes_impact_level_from_averaged_score(self):
+        analysis = {**ANALYSIS, "impact_score": 60, "impact_level": "medium"}
+        second = {"analysis": {"impact_score": 90}}
+        with patch("processor._gemini_analyze", new_callable=AsyncMock) as gemini:
+            gemini.return_value = second
+            result = asyncio.run(
+                processor._cross_check("market update", "markets", analysis)
+            )
+        self.assertEqual(result["impact_score"], 75)
+        self.assertEqual(result["impact_level"], "high")
+
+    def test_retention_purge_scheduler_waits_one_hour_between_runs(self):
+        with patch.object(collector.database, "purge_old_posts", return_value=3) as purge:
+            self.assertEqual(collector._purge_if_due(100, 3699), 100)
+            purge.assert_not_called()
+            self.assertEqual(collector._purge_if_due(100, 3700), 3700)
+            purge.assert_called_once_with(collector.config.RETENTION_DAYS)
+
     def test_scheduled_retry_does_not_resend_raw_post(self):
         bot = FakeBot()
         text = "Central bank cuts interest rates."
@@ -294,8 +424,8 @@ class NewsProcessingTest(unittest.TestCase):
         ):
             result = asyncio.run(
                 process_post(
-                    "markets", 12, "Bank shares rise as rates fall.",
-                    "2026-11-24T12:00:00+00:00", "", bot, notify=True,
+                    "markets", 12, "Central bank stocks rise as rates fall.",
+                    recent_date(), "", bot, notify=True,
                 )
             )
         self.assertEqual(result, "analysis_failed")

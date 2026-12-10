@@ -16,6 +16,9 @@ def load_dotenv(path=None):
 
 load_dotenv()
 
+DB_PATH_SETTING = os.getenv("DB_PATH", "").strip()
+RAILWAY_ENVIRONMENT = os.getenv("RAILWAY_ENVIRONMENT", "").strip()
+RAILWAY_PROJECT_ID = os.getenv("RAILWAY_PROJECT_ID", "").strip()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 OWNER_ID = int(os.getenv("OWNER_ID", "0") or "0")
@@ -39,6 +42,9 @@ GEMINI_API_BASE_URL = os.getenv(
 ).rstrip("/")
 GEMINI_MIN_INTERVAL_SECONDS = float(os.getenv("GEMINI_MIN_INTERVAL_SECONDS", "7"))
 GEMINI_BORDERLINE_RANGE = int(os.getenv("GEMINI_BORDERLINE_RANGE", "15"))
+CATCHUP_MINUTES = int(os.getenv("CATCHUP_MINUTES", "60"))
+LATEST_WINDOW_HOURS = int(os.getenv("LATEST_WINDOW_HOURS", "48"))
+RETENTION_DAYS = max(14, int(os.getenv("RETENTION_DAYS", "30")))
 
 CHANNELS = [
     item.strip().lstrip("@").lower()
@@ -48,3 +54,12 @@ CHANNELS = [
     ).split(",")
     if item.strip()
 ]
+
+
+def log_database_path(logger, path):
+    logger.info("Database path: %s", path.resolve())
+    if (RAILWAY_ENVIRONMENT or RAILWAY_PROJECT_ID) and not DB_PATH_SETTING:
+        logger.warning(
+            "DB_PATH is not configured in Railway; data will be lost on "
+            "redeploy unless DB_PATH points to a mounted Volume."
+        )

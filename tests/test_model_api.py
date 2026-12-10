@@ -29,6 +29,17 @@ MODEL_RESULT = {
 
 
 class ModelAPITest(unittest.TestCase):
+    def _analyze_content(self, content):
+        response = io.BytesIO(
+            json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode("utf-8")
+        )
+        with patch.object(config, "MODEL_API_KEY", "test-token"), patch(
+            "model_api.urlopen", return_value=response
+        ):
+            return analyze_news("Markets move", "markets")
+
     def test_posts_to_configured_openai_compatible_endpoint(self):
         response = io.BytesIO(
             json.dumps(
@@ -87,6 +98,51 @@ class ModelAPITest(unittest.TestCase):
 
         self.assertTrue(raised.exception.retryable)
         self.assertEqual(raised.exception.retry_after_seconds, 3)
+
+    def test_parses_fenced_think_and_prose_wrapped_json(self):
+        wrapped = json.dumps(MODEL_RESULT)
+        for content in (
+            f"```json\n{wrapped}\n```",
+            f"<think>reasoning before output</think>\n{wrapped}",
+            f"Here is the result:\n{wrapped}\nEnd of response.",
+        ):
+            with self.subTest(content=content[:20]):
+                self.assertEqual(self._analyze_content(content), MODEL_RESULT)
+
+    def test_coerces_scores_normalizes_enums_and_defaults_assets(self):
+        analysis = {
+            **ANALYSIS,
+            "impact_level": " High ",
+            "sentiment": " BULLISH ",
+            "impact_score": 85.0,
+            "confidence": "85",
+            "affected_assets": None,
+        }
+        response = {**MODEL_RESULT, "analysis": analysis}
+        result = self._analyze_content(json.dumps(response))
+        self.assertEqual(result["analysis"]["impact_level"], "high")
+        self.assertEqual(result["analysis"]["sentiment"], "bullish")
+        self.assertEqual(result["analysis"]["impact_score"], 85)
+        self.assertEqual(result["analysis"]["confidence"], 85)
+        self.assertEqual(result["analysis"]["affected_assets"], [])
+
+    def test_score_values_are_clamped_and_booleans_rejected(self):
+        analysis = {
+            **ANALYSIS,
+            "impact_score": "-5",
+            "confidence": "110.0",
+        }
+        result = self._analyze_content(
+            json.dumps({**MODEL_RESULT, "analysis": analysis})
+        )
+        self.assertEqual(result["analysis"]["impact_score"], 0)
+        self.assertEqual(result["analysis"]["confidence"], 100)
+
+        invalid = {**ANALYSIS, "impact_score": True}
+        with self.assertRaises(ModelAPIError):
+            self._analyze_content(
+                json.dumps({**MODEL_RESULT, "analysis": invalid})
+            )
 
 
 if __name__ == "__main__":

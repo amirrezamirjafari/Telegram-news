@@ -1,6 +1,7 @@
 import asyncio
 
 from telethon import TelegramClient
+from telethon.sessions import StringSession
 
 import config
 
@@ -11,13 +12,16 @@ async def main():
             "Set TELEGRAM_API_ID and TELEGRAM_API_HASH in .env first"
         )
     client = TelegramClient(
-        "collector",
+        StringSession(),
         config.TELEGRAM_API_ID,
         config.TELEGRAM_API_HASH,
     )
-    await client.start(phone=config.TELEGRAM_PHONE or None)
-    me = await client.get_me()
-    print(f"Login successful: {me.username or me.id}")
+    try:
+        await client.start(phone=config.TELEGRAM_PHONE or None)
+        print("Keep this session secret. Add it to Railway variables or .env.")
+        print(f"TELEGRAM_SESSION={client.session.save()}")
+    finally:
+        await client.disconnect()
 
 
 if __name__ == "__main__":

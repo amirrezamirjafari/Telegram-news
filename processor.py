@@ -21,6 +21,7 @@ _SENTIMENT_LABELS = {
     "mixed": "ترکیبی",
 }
 MAX_ANALYSIS_ATTEMPTS = 5
+MAX_INLINE_RETRY_DELAY_SECONDS = 30
 _BASE_RETRY_DELAY_SECONDS = 2
 _MAX_RETRY_DELAY_SECONDS = 3600
 _MIN_MODEL_REQUEST_INTERVAL_SECONDS = 1
@@ -110,6 +111,12 @@ async def _cross_check(text, channel, analysis):
     if not other:
         return analysis
     analysis["impact_score"] = round((score + other["impact_score"]) / 2)
+    if analysis["impact_score"] >= 70:
+        analysis["impact_level"] = "high"
+    elif analysis["impact_score"] >= 40:
+        analysis["impact_level"] = "medium"
+    else:
+        analysis["impact_level"] = "low"
     analysis["provider"] = "Qwen+Gemini"
     return analysis
 
@@ -132,9 +139,7 @@ async def process_post(
             return "existing"
         status = current[1]
         raw_sent = bool(current[5])
-        if status == "pending":
-            notify = False
-        elif status == "failed":
+        if status == "failed":
             if (
                 not retry_failed
                 or current[3] >= MAX_ANALYSIS_ATTEMPTS
@@ -142,7 +147,7 @@ async def process_post(
                 or current[4] > database.utc_now()
             ):
                 return "existing"
-        else:
+        elif status != "pending":
             return "existing"
 
     relevant = is_financially_relevant(text)
@@ -154,7 +159,8 @@ async def process_post(
         logger.info("Filtered non-financial post @%s/%s", channel, message_id)
         return "filtered"
 
-    duplicate = database.find_duplicate(
+    duplicate = await asyncio.to_thread(
+        database.find_duplicate,
         normalized,
         fingerprint(text),
         channel,
@@ -202,6 +208,8 @@ async def process_post(
                     MAX_ANALYSIS_ATTEMPTS,
                     delay,
                 )
+                if delay > MAX_INLINE_RETRY_DELAY_SECONDS:
+                    return "retry_scheduled"
                 await asyncio.sleep(delay)
                 continue
             logger.warning(
@@ -261,7 +269,6 @@ async def process_post(
         )
         return "low_impact"
     if notify:
-  
         raw_sent = await _broadcast_raw_once(
             channel, message_id, text, link, bot, raw_sent
         )

@@ -1,11 +1,15 @@
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import config
+
 
 DB_PATH = Path(os.getenv("DB_PATH", Path(__file__).with_name("news.db")))
+DUPLICATE_CANDIDATE_LIMIT = 300
 
 
 @contextmanager
@@ -126,6 +130,27 @@ def save_post(channel, message_id, text, date, link):
         )
         connection.commit()
         return cursor.rowcount > 0
+
+
+def has_posts():
+    with connect() as connection:
+        return connection.execute("SELECT EXISTS(SELECT 1 FROM posts)").fetchone()[0] == 1
+
+
+def channel_has_posts(channel):
+    with connect() as connection:
+        return connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM posts WHERE lower(channel)=lower(?))",
+            (channel,),
+        ).fetchone()[0] == 1
+
+
+def post_exists(channel, message_id):
+    with connect() as connection:
+        return connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM posts WHERE channel=? AND message_id=?)",
+            (channel, message_id),
+        ).fetchone()[0] == 1
 
 
 def mark_post_relevant(channel, message_id, relevant, normalized_hash=None):
@@ -299,9 +324,14 @@ def find_duplicate(normalized_text, normalized_hash, exclude_channel,
               AND text!=''
               AND NOT (channel=? AND message_id=?)
               AND seen_at>=?
-            ORDER BY seen_at DESC LIMIT 1000
+            ORDER BY seen_at DESC LIMIT ?
             """,
-            (exclude_channel, exclude_message_id, cutoff),
+            (
+                exclude_channel,
+                exclude_message_id,
+                cutoff,
+                DUPLICATE_CANDIDATE_LIMIT,
+            ),
         ).fetchall()
 
     best = None
@@ -311,12 +341,20 @@ def find_duplicate(normalized_text, normalized_hash, exclude_channel,
             continue
         if candidate_hash == normalized_hash:
             similarity = 1.0
+        elif re.findall(r"\d+", normalized_text) != re.findall(
+            r"\d+", candidate_text
+        ):
+            continue
         elif min(len(normalized_text), len(candidate_text)) < 50:
             continue
         else:
-            similarity = SequenceMatcher(
-                None, normalized_text, candidate_text
-            ).ratio()
+            matcher = SequenceMatcher(None, normalized_text, candidate_text)
+            if (
+                matcher.real_quick_ratio() < threshold
+                or matcher.quick_ratio() < threshold
+            ):
+                continue
+            similarity = matcher.ratio()
         if similarity >= threshold and (best is None or similarity > best[2]):
             best = (channel, message_id, similarity, "near")
     return best
@@ -415,13 +453,18 @@ def latest_posts(channel=None, limit=10):
 
 
 def latest_news(channel=None, limit=10):
+    cutoff = (
+        datetime.now(timezone.utc)
+        - timedelta(hours=config.LATEST_WINDOW_HOURS)
+    ).isoformat(timespec="seconds")
     query = (
         "SELECT channel, message_id, text, date, link, analysis_json, "
         "analysis_status, analysis_error FROM posts "
         "WHERE relevant=1 AND duplicate_of_channel IS NULL "
         "AND analysis_status NOT IN ('advertisement', 'low_impact') "
+        "AND date>=? "
     )
-    params = []
+    params = [cutoff]
     if channel:
         query += "AND lower(channel)=lower(?) "
         params.append(channel)
@@ -432,6 +475,27 @@ def latest_news(channel=None, limit=10):
     params.append(limit)
     with connect() as connection:
         return connection.execute(query, params).fetchall()
+
+
+def purge_old_posts(days):
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=days)).isoformat(timespec="seconds")
+    current_time = now.isoformat(timespec="seconds")
+    with connect() as connection:
+        cursor = connection.execute(
+            """
+            DELETE FROM posts
+            WHERE seen_at<?
+              AND analysis_status NOT IN ('pending', 'analyzing')
+              AND NOT (
+                  analysis_status='failed' AND next_retry_at IS NOT NULL
+                  AND next_retry_at>?
+              )
+            """,
+            (cutoff, current_time),
+        )
+        connection.commit()
+        return cursor.rowcount
 
 
 def add_subscriber(chat_id):
