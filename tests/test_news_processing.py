@@ -373,6 +373,17 @@ class NewsProcessingTest(unittest.TestCase):
         self.assertIsNotNone(row[4])
         self.assertGreater(row[4], database.utc_now())
 
+    def test_cross_check_recomputes_impact_level_from_averaged_score(self):
+        analysis = {**ANALYSIS, "impact_score": 60, "impact_level": "medium"}
+        second = {"analysis": {"impact_score": 90}}
+        with patch("processor._gemini_analyze", new_callable=AsyncMock) as gemini:
+            gemini.return_value = second
+            result = asyncio.run(
+                processor._cross_check("market update", "markets", analysis)
+            )
+        self.assertEqual(result["impact_score"], 75)
+        self.assertEqual(result["impact_level"], "high")
+
     def test_scheduled_retry_does_not_resend_raw_post(self):
         bot = FakeBot()
         text = "Central bank cuts interest rates."

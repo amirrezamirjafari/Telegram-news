@@ -111,6 +111,12 @@ async def _cross_check(text, channel, analysis):
     if not other:
         return analysis
     analysis["impact_score"] = round((score + other["impact_score"]) / 2)
+    if analysis["impact_score"] >= 70:
+        analysis["impact_level"] = "high"
+    elif analysis["impact_score"] >= 40:
+        analysis["impact_level"] = "medium"
+    else:
+        analysis["impact_level"] = "low"
     analysis["provider"] = "Qwen+Gemini"
     return analysis
 
