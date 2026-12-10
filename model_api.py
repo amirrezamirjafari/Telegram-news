@@ -1,4 +1,6 @@
 import json
+import math
+import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError, URLError
@@ -109,8 +111,17 @@ def analyze_news(text, channel="", base_url=None, api_key=None, model=None):
 
     try:
         response_text = (payload["choices"][0]["message"]["content"] or "").strip()
-        if response_text.startswith("```"):
-            response_text = response_text.strip("`").removeprefix("json").strip()
+        response_text = re.sub(
+            r"<think>.*?</think>", "", response_text, flags=re.DOTALL
+        ).strip()
+        response_text = re.sub(
+            r"```(?:[^\n`]*)?\s*|```", "", response_text
+        ).strip()
+        if not response_text.startswith("{"):
+            start = response_text.find("{")
+            end = response_text.rfind("}")
+            if start >= 0 and end >= start:
+                response_text = response_text[start:end + 1]
         result = json.loads(response_text)
     except (KeyError, IndexError, TypeError, json.JSONDecodeError):
         raise ModelAPIError(
@@ -159,16 +170,37 @@ def _validate_market_analysis(data):
     )
     if not isinstance(data, dict):
         raise ModelAPIError("Model analysis has an invalid structure", retryable=True)
-    if data.get("impact_level") not in levels:
+    impact_level = data.get("impact_level")
+    if not isinstance(impact_level, str) or impact_level.strip().lower() not in levels:
         raise ModelAPIError("Model analysis has an invalid impact level", retryable=True)
-    if data.get("sentiment") not in sentiments:
+    data["impact_level"] = impact_level.strip().lower()
+    sentiment = data.get("sentiment")
+    if not isinstance(sentiment, str) or sentiment.strip().lower() not in sentiments:
         raise ModelAPIError("Model analysis has an invalid sentiment", retryable=True)
+    data["sentiment"] = sentiment.strip().lower()
     for key in ("impact_score", "confidence"):
         value = data.get(key)
-        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
             raise ModelAPIError(
                 f"Model analysis has an invalid {key}", retryable=True
             )
+        if isinstance(value, int):
+            integer_value = value
+        else:
+            try:
+                numeric_value = float(value)
+            except (ValueError, OverflowError):
+                raise ModelAPIError(
+                    f"Model analysis has an invalid {key}", retryable=True
+                ) from None
+            if not math.isfinite(numeric_value) or not numeric_value.is_integer():
+                raise ModelAPIError(
+                    f"Model analysis has an invalid {key}", retryable=True
+                )
+            integer_value = int(numeric_value)
+        data[key] = max(0, min(100, integer_value))
+    if data.get("affected_assets") is None:
+        data["affected_assets"] = []
     if not isinstance(data.get("affected_assets"), list) or not all(
         isinstance(item, str) for item in data["affected_assets"]
     ):
