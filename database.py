@@ -477,6 +477,27 @@ def latest_news(channel=None, limit=10):
         return connection.execute(query, params).fetchall()
 
 
+def purge_old_posts(days):
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=days)).isoformat(timespec="seconds")
+    current_time = now.isoformat(timespec="seconds")
+    with connect() as connection:
+        cursor = connection.execute(
+            """
+            DELETE FROM posts
+            WHERE seen_at<?
+              AND analysis_status NOT IN ('pending', 'analyzing')
+              AND NOT (
+                  analysis_status='failed' AND next_retry_at IS NOT NULL
+                  AND next_retry_at>?
+              )
+            """,
+            (cutoff, current_time),
+        )
+        connection.commit()
+        return cursor.rowcount
+
+
 def add_subscriber(chat_id):
     with connect() as connection:
         connection.execute(

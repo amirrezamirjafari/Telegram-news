@@ -1,10 +1,14 @@
+import importlib
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 from unittest.mock import Mock, patch
 
 import database
+import config
 
 
 class DatabaseTest(unittest.TestCase):
@@ -140,6 +144,46 @@ class DatabaseTest(unittest.TestCase):
 
         news = database.latest_news(limit=10)
         self.assertEqual([post[1] for post in news], [71])
+
+    def test_purge_removes_old_complete_posts_and_keeps_recent_or_retrying_posts(self):
+        old_date = "2026-01-01T00:00:00+00:00"
+        database.save_post("markets", 90, "old complete", old_date, "")
+        database.mark_post_relevant("markets", 90, True)
+        database.save_analysis("markets", 90, {"impact_score": 50})
+
+        database.save_post("markets", 91, "recent complete", old_date, "")
+        database.mark_post_relevant("markets", 91, True)
+        database.save_analysis("markets", 91, {"impact_score": 50})
+
+        database.save_post("markets", 92, "old retrying", old_date, "")
+        database.mark_post_relevant("markets", 92, True)
+        database.begin_analysis_attempt("markets", 92, max_attempts=5)
+        database.save_analysis_error(
+            "markets", 92, "temporary", retry_after_seconds=3600
+        )
+        with database.connect() as connection:
+            connection.execute(
+                "UPDATE posts SET seen_at=? WHERE message_id IN (90, 92)",
+                (old_date,),
+            )
+            connection.commit()
+
+        deleted = database.purge_old_posts(days=30)
+        with database.connect() as connection:
+            remaining = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT message_id FROM posts"
+                ).fetchall()
+            }
+        self.assertEqual(deleted, 1)
+        self.assertEqual(remaining, {91, 92})
+
+    def test_retention_configuration_has_a_fourteen_day_minimum(self):
+        with patch.dict(os.environ, {"RETENTION_DAYS": "5"}):
+            importlib.reload(config)
+            self.assertEqual(config.RETENTION_DAYS, 14)
+        importlib.reload(config)
 
     def test_analysis_retries_are_scheduled_and_capped(self):
         database.save_post(

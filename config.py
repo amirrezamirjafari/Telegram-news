@@ -44,6 +44,7 @@ GEMINI_MIN_INTERVAL_SECONDS = float(os.getenv("GEMINI_MIN_INTERVAL_SECONDS", "7"
 GEMINI_BORDERLINE_RANGE = int(os.getenv("GEMINI_BORDERLINE_RANGE", "15"))
 CATCHUP_MINUTES = int(os.getenv("CATCHUP_MINUTES", "60"))
 LATEST_WINDOW_HOURS = int(os.getenv("LATEST_WINDOW_HOURS", "48"))
+RETENTION_DAYS = max(14, int(os.getenv("RETENTION_DAYS", "30")))
 
 CHANNELS = [
     item.strip().lstrip("@").lower()

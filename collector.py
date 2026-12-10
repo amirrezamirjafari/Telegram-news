@@ -38,6 +38,14 @@ def _within_catchup_window(date):
     return now - timedelta(minutes=config.CATCHUP_MINUTES) <= message_date <= now
 
 
+def _purge_if_due(last_purge, current_time):
+    if current_time - last_purge < 3600:
+        return last_purge
+    deleted = database.purge_old_posts(config.RETENTION_DAYS)
+    logger.info("Purged %s posts older than retention limit", deleted)
+    return current_time
+
+
 async def collect_once(client, bot, push):
     has_any_posts = database.has_posts()
     for username in database.list_channels():
@@ -145,9 +153,14 @@ async def main():
     await collect_once(client, bot, push=False)
     await retry_failed_posts(bot)
 
+    last_retention_purge = asyncio.get_running_loop().time()
     while True:
         await collect_once(client, bot, push=True)
         await retry_failed_posts(bot)
+        current_time = asyncio.get_running_loop().time()
+        last_retention_purge = _purge_if_due(
+            last_retention_purge, current_time
+        )
         await asyncio.sleep(config.POLL_INTERVAL_SECONDS)
 
 

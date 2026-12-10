@@ -384,6 +384,13 @@ class NewsProcessingTest(unittest.TestCase):
         self.assertEqual(result["impact_score"], 75)
         self.assertEqual(result["impact_level"], "high")
 
+    def test_retention_purge_scheduler_waits_one_hour_between_runs(self):
+        with patch.object(collector.database, "purge_old_posts", return_value=3) as purge:
+            self.assertEqual(collector._purge_if_due(100, 3699), 100)
+            purge.assert_not_called()
+            self.assertEqual(collector._purge_if_due(100, 3700), 3700)
+            purge.assert_called_once_with(collector.config.RETENTION_DAYS)
+
     def test_scheduled_retry_does_not_resend_raw_post(self):
         bot = FakeBot()
         text = "Central bank cuts interest rates."
