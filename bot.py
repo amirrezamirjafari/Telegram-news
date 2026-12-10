@@ -22,6 +22,7 @@ from telegram.ext import (
 from telegram.error import RetryAfter
 
 import config
+import database
 from database import (
     init_db,
     latest_news,

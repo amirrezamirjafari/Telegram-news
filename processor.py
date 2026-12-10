@@ -269,7 +269,6 @@ async def process_post(
         )
         return "low_impact"
     if notify:
-  
         raw_sent = await _broadcast_raw_once(
             channel, message_id, text, link, bot, raw_sent
         )

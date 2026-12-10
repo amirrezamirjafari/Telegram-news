@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
-from telethon import TelegramClient, client, events
+from telethon import TelegramClient, events
 from telethon.tl.types import Channel
 from telegram import Bot
 from telethon.sessions import StringSession
@@ -117,8 +117,8 @@ async def main():
     await client.connect()
     if not await client.is_user_authorized():
         raise RuntimeError(
-        "TELEGRAM_SESSION is missing or invalid. "
-        "Generate it locally with python login.py and set it in Railway variables."
+            "TELEGRAM_SESSION is missing or invalid. "
+            "Generate it locally with python login.py and set it in Railway variables."
         )
 
     @client.on(events.NewMessage)
